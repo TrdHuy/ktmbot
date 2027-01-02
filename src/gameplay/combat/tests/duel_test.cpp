@@ -189,10 +189,44 @@ void peace(){
     other.me().set(12,kWild);other.run(30);
     check(other.count(151)==0,"báo danh xong, chưa vào map trận mà server đã đặt chế độ chiến trường: không xin về hòa bình");
 }
+// Chiêu đòi cấp cao nhất mà gần như không gây sát thương (KiemTheMobile#508): đo đủ thì chuyển sang chiêu đau hơn.
+void measures(){
+    constexpr int weak=822,strong=36;
+    const auto casts=[&](const std::string& order,int seconds){
+        Arena a;
+        for(const auto& [id,level]:{std::pair{weak,90},{strong,30}}){
+            auto& s=a.d->skill_list[id];s.id=id;s.range=200;s.type=5;s.max_level=20;s.require_level=level;s.damage=s.target_enemy=true;
+        }
+        c::FactionDef f;f.id=10;c::FactionRoute r;r.id=1;r.skills={strong,weak};f.routes={r};a.d->faction_list={f};
+        a.duel->set_behavior_config(fixture::behavior(R"({"build_branch":1,"decision_ms":500,"reply_ms":3000,"hunt_skill_order":")"+order+"\"}"));
+        a.me().set(4,10);a.me().set(5,119);
+        s::List rows;for(int id:{1,weak,strong})rows.push_back(s::Value{s::Object{{2,{I(id)}},{3,{I(1)}}}});
+        std::erase_if(a.me().fields,[](const auto& x){return x.first==28;});a.me().fields.emplace_back(28,s::Value{std::move(rows)});
+        a.person(900,360,5,20,5000000);
+        std::vector<int> used;std::size_t seen=0;
+        for(int i=0;i<seconds*10;++i){
+            a.step();
+            for(;seen<a.w.frames.size();++seen){
+                const auto& sent=a.w.frames[seen];if(sent.command!=kCast)continue;
+                const auto row=s::decode_message(a.w.schema,"c2_g_use_skill",sent.body);check(bool(row),"giải mã gói ra chiêu");
+                int id=0;for(const auto& [tag,value]:*row)if(const auto* n=std::get_if<I>(&value.data);n&&(*n==weak||*n==strong))id=int(*n);
+                used.push_back(id);
+                a.w.message(*a.duel,45014,"skill_result",{{1,{I(17)}},{2,{I(900)}},{3,{I(4)}},{4,{I(id==strong?6500:8)}},{5,{I(4000000)}}});
+            }
+        }
+        return used;
+    };
+    const auto m=casts("measured",60);
+    check(m.size()>30&&m.front()==weak,"chưa đo thì theo thứ tự cũ");
+    check(std::count(m.begin(),m.end(),weak)<=12,"đo đủ rồi thì không dùng chiêu yếu nữa");
+    check(std::all_of(m.end()-10,m.end(),[&](int id){return id==strong;}),"dùng chiêu đau nhất");
+    const auto s=casts("strongest",20);
+    check(!s.empty()&&std::all_of(s.begin(),s.end(),[&](int id){return id==weak;}),"chọn theo cấp cao thì giữ nguyên như cũ");
+}
 }
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"fights",&fights},{"picks",&picks},{"sieges",&sieges},{"too-long",&too_long},{"prefers",&prefers},{"leaves",&leaves},{"permits",&permits},{"peace",&peace}})
+    for(auto [name,run]:{std::pair{"fights",&fights},{"picks",&picks},{"sieges",&sieges},{"too-long",&too_long},{"prefers",&prefers},{"leaves",&leaves},{"permits",&permits},{"peace",&peace},{"measures",&measures}})
         try{run();std::cerr<<"duel "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"duel "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cerr<<"duel checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }
