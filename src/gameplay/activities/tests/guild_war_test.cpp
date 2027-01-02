@@ -27,13 +27,13 @@ struct Land final : c::GameData {
     std::optional<c::GuildWarDef> guild_war()const override{return def;}
 };
 struct FakeDuel final : g::Duelist {
-    std::vector<g::DuelGoal> goals;bool open=false;
+    std::vector<g::DuelGoal> goals;bool open=false;int owed=0;
     bool fight(const g::DuelGoal& x)override{goals.push_back(x);open=true;return true;}
     void stop()override{open=false;}
-    c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
+    c::TickResult tick(c::GameIo&)override{if(owed)--owed;return c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {};}
+    c::CapabilityStatus status()const override{return {owed>0,{}};}
 };
 s::Schema schema(){
     auto out=s::build_schema({{"gift","int int int",{}},{"goods_data","int",{}},{"g2_c_lua_npcdialog","int int text %text *gift bool %text",{}},
@@ -192,7 +192,7 @@ void battle(){
     r.pillars({"Bang Địch","Bang Ta","Bang Ta"});(void)r.tick();check(goal().hold.x==100&&r.reason().find("chiếm")!=std::string::npos,"mất trụ thì chiếm lại");
     // Ngã rồi đi lại; ngã nhiều thì để dành lần sống lại mà đi nhận thưởng.
     for(int i=0;i<2;++i){
-        r.set(16,0);r.text_hp();(void)r.tick(2);check(!r.duel.open,"ngã thì thôi đánh");
+        r.duel.owed=2;r.set(16,0);r.text_hp();(void)r.tick(2);check(!r.duel.open&&!r.duel.owed,"ngã thì thôi đánh, đóng nốt chiêu đang chờ để Sống sót bấm hồi sinh được (KiemTheMobile#506)");
         r.mover.goals.clear();r.place(kTown,300,300);r.set(10,0);r.set(16,100);r.text_hp();(void)r.tick(3);check(r.going()==kFieldA,"sống lại thì đi lại");
         r.place(kFieldA,100,100);r.set(10,5);(void)r.tick(3);check(r.duel.open,"đánh tiếp");
     }

@@ -535,7 +535,9 @@ xong, hoặc tắt thì `bag_slots()` là 0. Outfitter vẫn theo config của n
   là chỗ quái phe kia gần nhất, `leash` 0.
 - **`over` hoặc `unknown`:** gọi `stop()` ngay. Server vẫn để chế độ chiến trường trong 15 phút nhận thưởng, nhưng bot không đánh ai nữa.
 - **Ngã:** hoạt động tự bấm về (50011, lựa chọn 1), vì Sống sót chỉ bấm ở map thường. Server cho sống lại trong khu của phe. Sống rồi thì ra cổng lại. Không giới hạn số lần, không coi là thua.
-- **Hết trận:** điểm từ `award_points` trở lên thì tới NPC nhận thưởng của phe, chọn "Nhận Thưởng", rồi chọn rời trận. Dưới mức thì rời luôn. Server hỏi lại bằng hộp xác nhận thì đồng ý.
+  Chiêu và lệnh đi gửi trước lúc ngã phải đóng xong rồi mới bấm về, vì nhật ký chỉ nhận một ý định dở (KiemTheMobile#506). Đứng ở cổng mà server không cho qua
+  `kGateRefusals` lần liền thì về NPC của phe rồi đi lại.
+- **Hết trận:** server thôi gửi bảng, nên `over` còn đúng tới khi có bảng khác, không thành `unknown` khi im lâu. Điểm từ `award_points` trở lên thì tới NPC nhận thưởng của phe, chọn "Nhận Thưởng", rồi chọn rời trận. Dưới mức thì rời luôn. Server hỏi lại bằng hộp xác nhận thì đồng ý.
 - **Tắt giữa trận:** `stop()` ngay, rời trận bằng NPC, không chờ thưởng.
 - **Rớt mạng:** không tự vào lại, coi như xong trận. Người vận hành bật lại thì server đưa bot về thành ở chế độ hòa bình.
 - Trong trận không hoạt động nào khác được chọn, không đi mua đồ, không nhặt đồ ở xa.
