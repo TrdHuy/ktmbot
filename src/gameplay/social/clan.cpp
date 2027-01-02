@@ -211,9 +211,9 @@ private:
         const auto& r = role(io);
         if (!listed_) {
             if (io.now_ms < next_list_) return std::nullopt;
-            // World::family giữ danh sách đầu tiên tới khi đổi map; bot chưa có gia tộc thì không có bảng gia tộc nào
-            // để mất, xóa để nhận danh sách mới.
-            if (r.number(8) <= 0) io.receiver.world.family.clear();
+            // World::family giữ danh sách đầu tiên tới khi đổi map: xóa để nhận danh sách mới, kể cả khi vừa lập xong gia tộc
+            // (KiemTheMobile#487). Bảng gia tộc thì admit, family_leave tự mở lại.
+            io.receiver.world.family.clear();
             return read(io, 50085, Family::list_packet(r.number(1)));
         }
         const auto found = families_.find(names.front());
@@ -236,6 +236,8 @@ private:
         if (r.number(8) > 0) return skip("family", "other-family");
         if (io.now_ms < next_apply_) return std::nullopt;
         const auto join = io.view.server_state->family.join(r.number(1), r.number(8), id);
+        // Đổi map thì World::family mất danh sách: xin lại, không coi là gia tộc không nhận người (KiemTheMobile#487).
+        if (join.error == ktmcore::protocol::FamilyJoin::Error::missing) { listed_ = false; return std::nullopt; }
         if (!join.body) {
             next_apply_ = io.now_ms + retry_ms();
             return skip("family", join.error == ktmcore::protocol::FamilyJoin::Error::full ? "full" : "not-joinable");
