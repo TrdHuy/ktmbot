@@ -517,7 +517,11 @@ script nên không phải sửa.
 1. `song_jin_tier` của cấp mình có, và có ít nhất một cửa (`doors`) ở map đi tới được. Đã có môn phái.
 2. Đang trong `song_jin_slot` theo giờ máy chủ, hoặc đang ở trong trận.
 3. Hôm nay chưa đủ `song_jin_per_day` trận. Tính một trận khi đã vào map trận. Trận này chưa bị từ chối.
-4. Túi trống ít nhất `kSongJinBagSlots` ô. Thiếu thì chờ Outfitter bán đồ, không tự bỏ món nào.
+4. Túi trống ít nhất `kSongJinBagSlots` ô, cộng một ô cho mỗi lệnh bài còn thiếu. Hoạt động không tự bỏ món nào.
+
+**Dọn túi trước** (KiemTheMobile#520): đủ điều 1, 3 mà túi thiếu ô thì `bag_slots()` trả số ô ở điều 4 để Outfitter đi bán, đi ghép. Đòi từ trước giờ báo danh một khoảng bằng chính
+giờ báo danh (`register_ms`), tới khi đủ ô hoặc hết giờ vào trận. Chờ tới giờ báo danh mới dọn thì có thể lỡ: 02/01/2027 trên 175, năm trên tám bot thiếu ô lúc 16:45. Đang trong trận, trận này đã
+xong, hoặc tắt thì `bag_slots()` là 0. Outfitter vẫn theo config của nó: `enhance` tắt thì không ghép Huyền Tinh, `sell` tắt thì không bán.
 
 `meeting(io)` đúng khi `ready` đúng. Hẹn khác đang chạy thì để nó xong. **Tắt thì `ready`, `meeting`, `unfinished` đều sai**, trừ lúc còn ở map trận để rời ra; không giữ chỗ, không chặn việc khác.
 
