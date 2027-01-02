@@ -2,6 +2,7 @@
 // (register_now). Trong trận: battle(), theo bảng 50061 mà chờ, đánh, hay ra về. Việc đánh giao hết cho Duelist bằng phép ngắn hạn giao lại mỗi nhịp;
 // ở đây không gửi chiêu nào. Luật server viết tắt: B = Battle_SongJin.cs.
 #include "contract/song_jin.hpp"
+#include "bag_tidy.hpp"
 #include <ktmcore/session/outgoing.hpp>
 #include <ktmcore/session/play_actions.hpp>
 #include <ktmcore/state/population.hpp>
@@ -205,6 +206,7 @@ class SongJin final : public Activity {
     std::int64_t trying_ = -1;                      // trận đang báo danh (ngày * kDayMs + giờ mở)
     std::int64_t server_ms_ = 0;
     std::uint64_t server_at_ = 0;
+    int room_ = 0;                                  // bag_slots()
     // ----- Trí nhớ -----
     std::int64_t day_ = -1, done_ = -1;             // done_: trận đã vào hoặc đã thôi
     int today_ = 0;
@@ -232,8 +234,8 @@ class SongJin final : public Activity {
         for (const auto& row : io.view.server_state->goods.storage.rows(0)) if (number(row, 3, -1) < 0) ++used;
         return int(role(io, 25)) - used;
     }
-    // Vì sao chưa đi được; rỗng là đi được. Gồm cả giờ.
-    [[nodiscard]] std::string blocked(const GameIo& io) const {
+    // Vì sao hôm nay không đi trận nữa, chưa xét giờ và túi; rỗng là đi được.
+    [[nodiscard]] std::string unfit(const GameIo& io) const {
         if (failed_) return reason_;
         if (!config_ || !io.view.server_state) return "chưa nhận config hành vi hoặc trạng thái server";
         if (!enabled()) return "đang tắt";
@@ -244,11 +246,28 @@ class SongJin final : public Activity {
         if (def->doors.empty()) return "server không có chỗ báo danh cho cấp này";
         if (role(io, 4) <= 0) return "chưa vào môn phái";
         if (today_ >= config_->integer("song_jin_per_day")) return "đủ số trận hôm nay";
+        return {};
+    }
+    // Vì sao chưa đi được; rỗng là đi được. Gồm cả giờ.
+    [[nodiscard]] std::string blocked(const GameIo& io) const {
+        if (auto why = unfit(io); !why.empty()) return why;
+        const auto* def = song_jin_tier(defs_, int(role(io, 5)));
         const auto now = slot(*def, io.now_ms);
         if (now < 0) return "chờ giờ báo danh";
         if (now == done_) return "đã xong trận giờ này";
-        if (const int need = kSongJinBagSlots + lacking(io, *def).missing; free_slots(io) < need) return "túi cần trống " + std::to_string(need) + " ô";
+        if (const int need = room_needed(io, *def); free_slots(io) < need) return BagTidy::lacking(need);
         return {};
+    }
+    [[nodiscard]] int room_needed(const GameIo& io, const contracts::SongJinDef& def) const { return kSongJinBagSlots + lacking(io, def).missing; }
+    // Số ô đòi Outfitter dọn. Đòi trước giờ báo danh một khoảng dài bằng chính giờ báo danh: báo danh chỉ mở một lúc, tới giờ mới đi bán, đi ghép
+    // thì có thể lỡ trận (KiemTheMobile#520). Còn thiếu thì đòi tiếp tới hết giờ vào trận.
+    [[nodiscard]] int room_wanted(const GameIo& io) const {
+        if (!unfit(io).empty()) return 0;
+        const auto* def = song_jin_tier(defs_, int(role(io, 5)));
+        const auto coming = [&](std::uint64_t at) { const auto open = slot(*def, at); return open >= 0 && open != done_; };
+        if (!coming(io.now_ms) && !coming(io.now_ms + def->register_ms)) return 0;
+        const int need = room_needed(io, *def);
+        return free_slots(io) < need ? need : 0;
     }
 
     // ----- Việc Thương Hội (KiemTheMobile#466) -----
@@ -882,6 +901,7 @@ public:
     [[nodiscard]] bool ready(const GameIo& io) const override { return !failed_ && config_ && (run_ || (enabled() && (transfer_ || blocked(io).empty()))); }
     [[nodiscard]] bool meeting(const GameIo& io) const override { return ready(io); }
     [[nodiscard]] bool unfinished(const GameIo&) const override { return !failed_ && run_.has_value(); }
+    [[nodiscard]] int bag_slots() const override { return room_; }
     // Còn trận nào làm được nhiệm vụ này hôm nay hoặc ngày mai (KiemTheMobile#466).
     [[nodiscard]] std::string battles(const contracts::QuestDef& quest, const GameIo& io) const override {
         const auto no = [&](const std::string& why) -> std::string {
@@ -948,8 +968,10 @@ public:
         if (frame.command == 161 && ev.relocation && ev.relocation->id == io.view.session.role_id && pending_ && pending_->step == Step::gate)
             (void)close(io.finish, contracts::RequestPhase::confirmed, "server moved role to x=" + std::to_string(ev.relocation->x) + ";y=" + std::to_string(ev.relocation->y));
         if (frame.command == 50061 && ev.activity.board && run_) see_board(*ev.activity.board, now);
+        if (run_) room_ = 0;
         if (run_ || now < reviewed_at_) return;
         reviewed_at_ = now + ms("decision_ms");
+        room_ = room_wanted(io);
         if (!enabled()) return;
         const auto why = blocked(io);
         if (why != skipped_) { skipped_ = why; if (!why.empty()) std::cout << "song-jin=SKIP reason=" << why << "\n" << std::flush; }
@@ -960,7 +982,7 @@ public:
         if (pending_) (void)close(finish, contracts::RequestPhase::indeterminate, "song jin lost receipt; no replay");
         if (ports_.looter) ports_.looter->stop_take();
         run_.reset(); transfer_.reset(); menu_.reset(); box_.reset();
-        moving_ = false; trying_ = -1; side_ = 0; refused_.clear();
+        moving_ = false; trying_ = -1; side_ = 0; refused_.clear(); room_ = 0;
     }
     [[nodiscard]] std::string memory() const override {
         if (day_ < 0) return {};
