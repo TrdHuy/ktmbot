@@ -28,6 +28,8 @@
     "push_key": "agents/push-key.pem",
     "repos": ["me/project", "me/app"],
     "self_merge_repos": ["me/app"],
+    "approve_quiet_seconds": 300,
+    "approve_max_seconds": 900,
     "generated": {"branch_prefix": "ci/", "source_repo": "me/project"},
     "tickets_repo": "me/project",
     "project_number": 1,

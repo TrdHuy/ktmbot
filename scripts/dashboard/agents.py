@@ -209,25 +209,38 @@ class Agents:
         with self.lock:
             self.sessions, self.sessions_at = rows, int(time.time())
 
+    def wake_at(self, rows):
+        """Lúc được gọi phiên dậy vì các tin approve này: đủ lâu không có approve mới, hoặc tin đầu đã chờ hết mức."""
+        quiet, longest = self.spec.get('approve_quiet_seconds', 300), self.spec.get('approve_max_seconds', 900)
+        return min(max(r['at'] for r in rows) + quiet, min(r['at'] for r in rows) + longest)
+
     def deliver(self):
-        """Giao các câu trả lời đang chờ. Phiên đang bận thì để đó: hook sẽ đưa vào ở lượt kế tiếp."""
-        waiting = self.board.replies(state='queued')
+        """Giao các tin đang chờ, mỗi phiên một lần gọi cho mọi tin. Phiên đang bận thì để đó: hook sẽ đưa vào ở lượt kế tiếp."""
+        waiting = {}
+        for row in reversed(self.board.replies(state='queued')):
+            waiting.setdefault(row['session'], []).append(row)
         rows = session_rows(self.spec) if waiting else ()
         busy = {s['id'] for s in rows if s['running'] == 'busy'}
         asking = {s['id'] for s in rows if s['status'] == 'waiting'}      # gọi dậy lúc này thì câu hỏi cho Owner biến khỏi trang
-        for row in reversed(waiting):
-            if row['session'] in busy or row['question'] == boards.APPROVED and row['session'] in asking or not self.board.move_reply(row['id'], 'queued', 'sending'):
+        for session, group in waiting.items():
+            only_approved = all(r['question'] == boards.APPROVED for r in group)
+            if session in busy or only_approved and (session in asking or time.time() < self.wake_at(group)):
                 continue
+            group.sort(key=lambda r: r['question'] == boards.APPROVED)     # lời Owner đứng trước tin tự động
+            group = [r for r in group if self.board.move_reply(r['id'], 'queued', 'sending')]
+            if not group:
+                continue
+            after, error = 'failed', 'Lỗi trong dashboard, chưa chắc phiên đã nhận'
             try:
-                self.waker.send(row['session'], boards.reply_text(row))
-                self.board.move_reply(row['id'], 'sending', 'delivered')
+                self.waker.send(session, '\n\n'.join(boards.reply_text(r) for r in group))
+                after, error = 'delivered', None
             except wake.Later:
-                self.board.move_reply(row['id'], 'sending', 'queued')
-            except wake.Failed as error:
-                self.board.move_reply(row['id'], 'sending', 'failed', str(error))
-            except Exception:
-                self.board.move_reply(row['id'], 'sending', 'failed', 'Lỗi trong dashboard, chưa chắc phiên đã nhận')
-                raise
+                after, error = 'queued', None
+            except wake.Failed as problem:
+                error = str(problem)
+            finally:
+                for row in group:
+                    self.board.move_reply(row['id'], 'sending', after, error)
 
     def source_pull(self, commit):
         """PR nguồn của commit mà CI dùng để tạo PR, dạng owner/repo/pull/N; None khi không xác định được đúng một PR."""
@@ -353,6 +366,7 @@ class Agents:
             github = {k: self.github[k] for k in ('issues', 'issues_at', 'errors', 'truncated')}
             times = [self.github['pulls_at'].get(r) for r in self.spec['repos']]
             sessions_at = self.sessions_at
+        resting = {s['id'] for s in sessions if s['running'] != 'busy' and s['status'] != 'waiting'}
         for s in sessions:
             s['open'] = [{'repo': p['repo'], 'number': p['number'], 'url': p['url']} for p in s.pop('opened')]
             claim, last = s['claim'], max((r for r in self.reported.values() if r['session'] == s['id']), key=lambda r: r['at'], default=None)
@@ -362,9 +376,13 @@ class Agents:
             s['reply'] = replies.get(s['id'])
             s['can_reply'] = bool(self.waker) and not s['terminal']
             del s['pulls'], s['ids'], s['current'], s['running']
+        held = {}
+        for r in told:
+            if r['state'] == 'queued' and r['session'] in resting:
+                held.setdefault(r['session'], []).append(r)
         for p in pulls if owner else ():
             mark = f"{p['repo'].split('/')[1]}#{p['number']} (commit {p['head'][:7]})"
-            p['told'] = next(({k: r[k] for k in ('name', 'state', 'at', 'done_at')} for r in told if mark in r['text']), None) if p['approved'] else None
+            p['told'] = next(({**{k: r[k] for k in ('name', 'state', 'at', 'done_at')}, 'wake_at': self.wake_at(held[r['session']]) if r in held.get(r['session'], ()) else None} for r in told if mark in r['text']), None) if p['approved'] else None
         for row in [b for p in pulls for b in p['blocks']] + [i for b in blocked for i in b['items']]:
             row['text'] = scrub(row['text'], 300)
         for p in pulls:

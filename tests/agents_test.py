@@ -425,6 +425,13 @@ class Answer(Case):
             self.agents.deliver()
         self.assertEqual((self.last()[0], self.calls('stop')), ('failed', [['stop', 'deadbeef']]))
 
+    def pass_time(self, seconds):
+        with self.agents.board.open() as db:
+            db.execute('UPDATE reply SET at=at-?', (seconds,))
+
+    def tell(self, number):
+        self.agents.board.reply(SID, 'Thợ', board.APPROVED, f'goi#{number}')
+
     def approve(self):
         self.agents.poll_sessions()
         for change in ({}, {'latestReviews': approval(HEAD)}):
@@ -437,6 +444,7 @@ class Answer(Case):
         self.assertEqual(self.agents.state(True)['pulls'][0]['told']['state'], 'queued')
         self.agents.reply(SID, None, 'Owner vẫn nhắn được')
         self.agents.board.move_reply(2, 'queued', 'delivered')
+        self.pass_time(300)
         self.agents.deliver(), self.agents.deliver()
         sent = self.calls('--bg')
         self.assertEqual((len(sent), 'goi#1' in sent[0][-1], 'goi#2' in sent[0][-1], 'Tin tự động' in sent[0][-1]), (1, True, True, True))
@@ -444,9 +452,50 @@ class Answer(Case):
         self.assertEqual((state['pulls'][0]['told']['state'], [r['text'] for r in state['replies']]), ('delivered', ['Owner vẫn nhắn được']))
         self.assertNotIn('told', self.agents.state(False)['pulls'][0])
 
+    def test_scattered_approvals_wake_the_session_once(self):
+        self.job(SID)
+        for number in (1, 2, 3):
+            self.tell(number), self.agents.deliver(), self.pass_time(240), self.agents.deliver()
+        self.assertEqual(self.calls('--bg'), [])
+        self.pass_time(60), self.agents.deliver(), self.agents.deliver()
+        sent = self.calls('--bg')
+        self.assertEqual((len(sent), [f'goi#{n}' in sent[0][-1] for n in (1, 2, 3)]), (1, [True] * 3))
+        self.assertEqual({r['state'] for r in self.agents.board.replies()}, {'delivered'})
+
+    def test_steady_approvals_are_told_after_the_longest_wait(self):
+        self.job(SID)
+        for number in range(1, 5):
+            self.tell(number), self.pass_time(220), self.agents.deliver()
+        self.assertEqual(self.calls('--bg'), [])                                  # 880 giây
+        self.tell(5), self.pass_time(20), self.agents.deliver()
+        self.assertEqual((len(self.calls('--bg')), 'goi#5' in self.calls('--bg')[0][-1]), (1, True))
+
+    def test_busy_session_takes_approvals_without_waiting(self):
+        self.job(SID), self.fake(pid=999999, status='busy')
+        self.tell(1), self.pass_time(2000), self.agents.deliver()
+        self.assertEqual((self.last()[0], self.calls('--bg')), ('queued', []))
+        self.tell(2)
+        text = board.hook_text(self.agents.board, SID, 'Thợ', 'UserPromptSubmit', 'x', SID)
+        self.agents.deliver()
+        self.assertEqual(('goi#1' in text, 'goi#2' in text, self.calls('--bg')), (True, True, []))
+
+    def test_owner_message_goes_now_and_takes_the_approvals(self):
+        self.tell(1)
+        self.agents.reply(SID, 'A hay B?', 'chọn A')
+        self.agents.deliver(), self.agents.deliver()
+        sent = self.calls('--bg')
+        self.assertEqual((len(sent), sent[0][-1].index('chọn A') < sent[0][-1].index('goi#1')), (1, True))
+        self.assertEqual({r['state'] for r in self.agents.board.replies()}, {'delivered'})
+
+    def test_page_shows_when_the_session_will_be_told(self):
+        self.job(SID, children=[{'kind': 'pr', 'href': 'https://github.com/me/goi/pull/1'}])
+        self.approve()
+        told = next(p for p in self.agents.state(True)['pulls'] if p['number'] == 1)['told']
+        self.assertEqual(told['wake_at'], told['at'] + 300)
+
     def test_approval_waits_while_the_session_asks_the_owner(self):
         self.ask(children=[{'kind': 'pr', 'href': 'https://github.com/me/goi/pull/1'}])
-        self.approve(), self.agents.deliver()
+        self.approve(), self.pass_time(2000), self.agents.deliver()
         self.assertEqual((self.last()[0], self.calls('--bg')), ('queued', []))
         self.agents.reply(SID, 'A hay B?', 'A')                   # tin tự báo không chặn Owner trả lời
 
