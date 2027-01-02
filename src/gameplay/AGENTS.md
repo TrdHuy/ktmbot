@@ -187,8 +187,8 @@ Owner chốt 26/12/2026: làm hết hoạt động thì bot đi train để lấ
 
 - **Khi nào chọn**: mỗi `activity_check_ms`, khi không hoạt động nào của `activity_order` đang bật mà `ready`, còn train thì `ready`. Áp dụng cả khi không có con quái nào bị để
   lại. Luôn đứng cuối; không có trong `activity_order`.
-- **Khi nào nhường**: có hoạt động khác `ready` thì bộ não gọi `set_active(false)`. Train đánh nốt con đang đánh, đóng ý định đang chờ rồi báo `status().busy` sai. Chậm nhất là hết
-  trần cứng của một con. Outfitter và Sống sót chen vào như với mọi hoạt động.
+- **Khi nào nhường**: có hoạt động khác `ready` thì bộ não gọi `set_active(false)`. Train đánh nốt con đang đánh, nhưng không quá 10 giây kể từ lúc nhường (KiemTheMobile#524),
+  đóng ý định đang chờ rồi báo `status().busy` sai. Outfitter và Sống sót chen vào như với mọi hoạt động.
 - **Quan hệ với luật 2 phút**: train đánh qua cùng `Hunter`, nên quái train cũng theo mốc này và các trận đó cho số đo để biết lúc nào quay lại trùm. Gặp con quá sức thì train tự
   chọn con khác; `power_need()` của train luôn trống.
 - Log `activity=train`, `status().reason` nói đang train để làm gì, ví dụ "Train lấy kinh nghiệm, chờ đủ sức đánh Vô Ưu Tử (418)".
