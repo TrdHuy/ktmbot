@@ -304,9 +304,11 @@ class FactionBattle final : public Activity {
     }
     TickResult revive(GameIo& io) {
         ports_.duelist.stop();
-        moving_ = false;
         reason_ = "ngã, chờ sống lại";
         if (!run_->down) { run_->down = true; std::cout << "faction-battle=DOWN\n" << std::flush; }
+        // Chiêu hoặc lệnh đi gửi ngay trước lúc ngã phải đóng xong: nhật ký chỉ nhận một ý định dở, bỏ mặc thì không bấm hồi sinh được.
+        if (duelist_busy(io)) return failed_ ? TickResult::failed : TickResult::working;
+        if (moving_) { ports_.mover.cancel(); if (const auto r = drive_mover(io); moving_ || failed_) return r; }
         if (io.now_ms < next_) return TickResult::working;
         next_ = io.now_ms + ms("decision_ms");
         const auto packet = ktmcore::session::Outgoing{io.schema, io.view.session.role_id, true}.revive(1);

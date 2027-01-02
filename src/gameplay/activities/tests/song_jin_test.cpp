@@ -27,13 +27,13 @@ struct Land final : c::GameData {
     std::vector<c::SongJinDef> song_jin()const override{return defs;}
 };
 struct FakeDuel final : g::Duelist {
-    std::vector<g::DuelGoal> goals;unsigned stops=0,ticks=0;bool open=false;
+    std::vector<g::DuelGoal> goals;unsigned stops=0,ticks=0;bool open=false;int owed=0;   // owed: còn bấy nhiêu nhịp mới đóng xong chiêu đang chờ
     bool fight(const g::DuelGoal& x)override{goals.push_back(x);open=true;return true;}
     void stop()override{++stops;open=false;}
-    c::TickResult tick(c::GameIo&)override{++ticks;return c::TickResult::working;}
+    c::TickResult tick(c::GameIo&)override{++ticks;if(owed)--owed;return c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {};}
+    c::CapabilityStatus status()const override{return {owed>0,{}};}
     std::map<int,Tally> tallies;
     Tally tally(int monster)const override{auto it=tallies.find(monster);return it==tallies.end()?Tally{}:it->second;}
 };
@@ -209,6 +209,22 @@ void silence(){
     check(!m.duel.open,"mất kết nối: thôi đánh");
 }
 }
+// Trận thật 11 giờ ngày 02/01/2027 ở map 1641 (KiemTheMobile#506).
+void stranded(){
+    // 200144: ngã lúc một chiêu còn chờ trả lời. Chiêu đó chiếm ý định duy nhất nên phải đóng nó rồi mới bấm hồi sinh.
+    Rig r;r.enter(350,350);r.fighting(2000);(void)r.tick(2);r.duel.owed=3;r.set(16,0);(void)r.tick(2);
+    check(r.count(50011)==0&&r.duel.owed==1,"chiêu chưa đóng: làm nốt, chưa bấm");
+    (void)r.tick(3);check(r.count(50011)==1,"đóng xong thì bấm hồi sinh");
+    // 200162: đứng ở cổng mà server không cho qua, vì chỗ bot tin khác chỗ server giữ.
+    Rig g;g.enter(150,100);g.fighting(2600);(void)g.tick(2);check(g.count(123)==2,"xin qua cổng");
+    for(int i=0;i<4;++i){g.fighting(2590-i);(void)g.tick(3);}
+    check(g.mover.goals.size()&&g.mover.goals.back().at.x==100,"hai lần không qua: về NPC của phe để đi lại");
+    g.set(13,100);g.fighting(2500);(void)g.tick(3);check(g.mover.goals.back().at.x==150,"rồi ra cổng lại");
+    // 200146: sau bảng hết trận server không gửi gì nữa.
+    Rig q;q.enter(350,350);q.fighting(20,300);(void)q.tick(2);q.board("Tống Kim Công Báo","Chiến trường đã kết thúc!",300);
+    q.duel.owed=30;const auto trips=q.mover.goals.size();(void)q.tick(80);
+    check(q.mover.goals.size()>trips&&q.mover.goals.back().at.x==100,"im hơn 20 giây vẫn về NPC để rời trận");
+}
 // Trận thật 30/12: tâm cổng phe Kim ở map 1641 nằm trên ô bị chặn, bot đứng trong trại hết trận.
 void blocked_spots(){
     Rig r;auto& field=r.d->base.maps[kField];
@@ -292,7 +308,7 @@ void loots(){
 }
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"registers",&registers},{"battle",&battle},{"switched-off",&switched_off},{"silence",&silence},{"blocked-spots",&blocked_spots},{"battles",&battles},{"errands",&errands},{"loots",&loots}})
+    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"registers",&registers},{"battle",&battle},{"switched-off",&switched_off},{"silence",&silence},{"blocked-spots",&blocked_spots},{"stranded",&stranded},{"battles",&battles},{"errands",&errands},{"loots",&loots}})
         try{run();std::cerr<<"song-jin "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"song-jin "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cerr<<"song-jin checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }

@@ -48,6 +48,7 @@ public:
 };
 
 // Role đã chết theo snapshot server mới (thẻ 16 = sinh lực có mặt và <= 0). Thiếu thẻ thì không coi là chết.
+constexpr std::uint64_t death_lock_ms=1001;   // KT_TCPHandler_Moving.cs:72, tính từ lúc bot thấy mình ngã nên không sớm hơn server
 bool role_dead(const contracts::CoreStateView& view){
     if(!view.fresh_for(view.session))return false;
     for(const auto& [key,value]:view.server_state->character.role.fields)if(key==16){
@@ -98,6 +99,7 @@ class GridMover final : public Mover {
     std::optional<MoveGoal> retarget_;                       // go() lúc đang đi bộ: đổi đích ở nhịp kế (như client đuổi)
     bool stop_=false;                                        // cancel() lúc đang đi bộ: C413 ở nhịp kế (như client dừng)
     std::optional<int> corrected_;                           // gói dời hoặc chặn chính role lúc đang đi: 161, 45016, 45020, 45021
+    bool down_=false;                                        // đang nằm, để biết lúc vừa ngã
     std::uint64_t landing_at_=0;                             // đang xông/bay (45016, 45020): chưa gửi đường mới, như client
     std::uint32_t repaths_=0;                                // số lần đi lại sau khi bị kéo về, trong một mục tiêu
     std::uint64_t retry_at_=0;
@@ -975,6 +977,14 @@ public:
         // Server kéo về giữa đường (161 của chính role, ForceChangePosNotifySelfOnly): ktmcore đã ghi vị trí vào role.
         if(cmd==161&&ev.relocation&&walk_&&ev.relocation->id==io.view.session.role_id&&
            contracts::same_authority(walk_->request.session,io.view.session))corrected_=cmd;
+        // Server cho sống lại hoặc dồn về khu an toàn (119 của chính role, cả khi chưa ngã: hết trận Tống Kim): đường đang đi hết đúng.
+        if(ev.close_revival&&walk_&&contracts::same_authority(walk_->request.session,io.view.session)){corrected_=cmd;stopped_at_=0;}
+        // Server bỏ im lặng mọi C107 trong 1 giây kể từ lúc ngã, kể cả khi đã sống lại (KT_TCPHandler_Moving.cs:72).
+        if(io.view.server_state){
+            const bool down=role_dead(io.view);
+            if(down&&!down_)landing_at_=std::max(landing_at_,io.now_ms+death_lock_ms);
+            down_=down;
+        }
         // Xông, khinh công của chính role: phiên đã ghi điểm đến vào role (WorldProjection::displace), đường đang đi hết đúng.
         if(ev.posture&&ev.posture->flight&&!ev.posture->monster&&ev.posture->id==io.view.session.role_id&&io.view.server_state&&config_){
             const double ms=std::clamp(ev.posture->duration*1000.0,0.0,double(move_wait_ms()));

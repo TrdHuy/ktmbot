@@ -345,7 +345,10 @@ class GuildWar final : public Activity {
     }
     TickResult war(GameIo& io) {
         const auto& land = *find(now_.land);
-        if (role(io, 16) <= 0) { ports_.duelist.stop(); reason_ = "ngã, chờ sống lại"; return TickResult::idle; }
+        if (role(io, 16) <= 0) {
+            reason_ = "ngã, chờ sống lại";
+            return halt(io);                         // chiêu gửi ngay trước lúc ngã chưa đóng thì Sống sót không bấm hồi sinh được
+        }
         if (moving_) { const auto r = halt(io); if (moving_ || r == TickResult::failed) return r; }
         if (role(io, 10) != kBattlePk) {
             ports_.duelist.stop();

@@ -14,7 +14,8 @@ namespace g=ktmbot::gameplay;
 
 static s::Schema schema(){
     auto out=s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}},
-                              {"sprite_stop_move","int int int long int int",{}}});
+                              {"sprite_stop_move","int int int long int int",{}},
+                              {"monster_realive_data","int int int int int int int int",{}}});
     if(!out)throw std::runtime_error("schema");
     return *out;
 }
@@ -121,6 +122,34 @@ int main(){try{
         for(int i=0;i<4;++i)check(w.tick(*m,300)!=c::TickResult::failed,"không dừng");
         check(!m->walking()&&!m->status().busy&&!m->arrived()&&!m->status().reason.empty()&&w.sent.size()==1,
               "stuck_recovery tắt: 161 thì dừng, nêu lý do, không tự đi lại");
+    }
+    // KiemTheMobile#506, trận Tống Kim thật 02/01/2027: 119 của chính role là server dời nhân vật, có hay không có ngã.
+    const auto revived=[](World& w,g::Mover& m,I px,I py){
+        const auto body=s::encode_message(w.schema,"monster_realive_data",
+            {{1,{I(17)}},{2,{px}},{3,{py}},{4,{I(0)}},{5,{I(0)}},{6,{I(100)}},{7,{I(100)}},{8,{I(100)}}});
+        check(bool(body),"119");
+        auto ev=w.receiver.world.receive({119,*body},w.schema,true);
+        w.with([&](c::GameIo& io){m.observe({119,*body},ev,io);return 0;});
+    };
+    const auto hurt=[](World& w,g::Mover& m,I hp){
+        w.receiver.world.character.role.set(16,hp);
+        w.with([&](c::GameIo& io){m.observe({166,{}},{},io);return 0;});
+    };
+    {
+        // 3b. 200113: hết trận, server dồn về khu an toàn lúc đang đuổi quái. Chỗ dự tính không được ghi đè chỗ server.
+        World w=world();auto m=mover();
+        check(m->go(goal),"giao đích");w.tick(*m,0);w.tick(*m,300);
+        revived(w,*m,9000,3000);m->cancel();
+        check(w.tick(*m,10)!=c::TickResult::failed&&x(w)==9000&&y(w)==3000&&!m->walking(),"ở chỗ server đặt");
+        check(w.sent==std::vector<int>{107},"đường cũ đã hết, không C413");
+    }
+    {
+        // 3c. 200162: ngã rồi sống lại ngay. Server bỏ C107 trong 1 giây kể từ lúc ngã nên phải chờ hết rồi mới gửi.
+        World w=world();auto m=mover();
+        hurt(w,*m,0);w.now+=100;revived(w,*m,8685,2800);
+        check(m->go(goal),"giao đích");w.tick(*m,0);w.tick(*m,800);
+        check(w.sent.empty()&&m->status().busy,"trong 1 giây sau lúc ngã: chưa gửi");
+        w.tick(*m,200);w.tick(*m,10);check(w.sent==std::vector<int>{107},"hết 1 giây thì đi");
     }
     {
         // 4. Dừng tay giữa đường: C413 tại vị trí dự tính, chặng superseded.

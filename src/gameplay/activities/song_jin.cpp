@@ -125,6 +125,7 @@ using ktmcore::serialization::Object;
 constexpr std::int64_t kDayMs = 86400000;
 constexpr std::uint64_t kDialogGapMs = 600;      // KTGlobal.DialogClickDelay 500 ms, chừa 100 ms
 constexpr std::uint64_t kBoardMs = 20000;        // bảng tới mỗi 5 giây; im quá chừng này thì coi như không biết đang ở giai đoạn nào
+constexpr int kGateRefusals = 2;                 // bấy nhiêu lần liền không qua được cổng thì đi lại từ NPC của phe
 constexpr std::uint64_t kSettledMs = 10000;      // người vào map nhận bảng của cả ba trận (B:2189): hết trận phải đúng qua hai lần gửi mới ra về
 constexpr std::uint64_t kAwayMs = 60000;         // tới nơi không thấy ai: chừng này mới xét lại chỗ đó
 constexpr float kTalkRange = 100;                // KTLuaLib_Player.cs:1000
@@ -178,6 +179,7 @@ class SongJin final : public Activity {
         int guarding = 0;
         // ----- Việc Thương Hội, nhặt đồ (KiemTheMobile#466) -----
         bool going = false, talking = false, no_errand = false, no_loot = false;
+        int refusals = 0;                           // số lần liền server không cho qua cổng
         int falls = 0, stalls = 0, idle_visits = 0;
         float nearest = 0;                          // gần NPC nhất từng tới trong chuyến này
         std::uint64_t waited = 0, beat = 0;
@@ -482,7 +484,10 @@ class SongJin final : public Activity {
     }
 
     // ----- Trong trận -----
-    [[nodiscard]] SongJinPhase phase(std::uint64_t now) const { return now > run_->board_at + kBoardMs ? SongJinPhase::unknown : run_->board.phase; }
+    // Hết trận thì server thôi gửi bảng, nên "hết trận" còn đúng tới khi có bảng khác.
+    [[nodiscard]] SongJinPhase phase(std::uint64_t now) const {
+        return run_->board.phase != SongJinPhase::over && now > run_->board_at + kBoardMs ? SongJinPhase::unknown : run_->board.phase;
+    }
     // Còn trong khu của phe: gần NPC của phe không quá quãng từ đó tới cổng.
     [[nodiscard]] bool in_camp(const GameIo& io, int camp) const {
         const auto gate = run_->def->gates.find(camp);
@@ -508,10 +513,12 @@ class SongJin final : public Activity {
     }
     TickResult revive(GameIo& io) {
         ports_.duelist.stop();
-        moving_ = false;
         reason_ = "ngã, chờ sống lại";
         if (side_work(io)) return failed_ ? TickResult::failed : TickResult::working;
         if (!run_->down) { run_->down = true; ++run_->falls; std::cout << "song-jin=DOWN score=" << run_->score << "\n" << std::flush; }
+        // Chiêu hoặc lệnh đi gửi ngay trước lúc ngã phải đóng xong: nhật ký chỉ nhận một ý định dở, bỏ mặc thì không bấm hồi sinh được.
+        if (duelist_busy(io)) return failed_ ? TickResult::failed : TickResult::working;
+        if (moving_) { ports_.mover.cancel(); if (const auto r = drive_mover(io); moving_ || failed_) return r; }
         if (io.now_ms < next_) return TickResult::working;
         next_ = io.now_ms + ms("decision_ms");
         const auto packet = ktmcore::session::Outgoing{io.schema, io.view.session.role_id, true}.revive(1);
@@ -520,6 +527,13 @@ class SongJin final : public Activity {
     }
     TickResult through_gate(GameIo& io, const contracts::SongJinGate& gate) {
         reason_ = "ra cổng chiến trường";
+        // Đứng đúng cổng mà server không cho qua: chỗ bot tin khác chỗ server giữ. Về NPC của phe rồi đi lại từ đầu cho khớp.
+        if (run_->refusals >= kGateRefusals) {
+            const auto clerks = run_->def->clerks.find(int(role(io, 51)));
+            if (clerks != run_->def->clerks.end() && !clerks->second.empty())
+                if (const auto r = reach(io, run_->def->map, clerks->second.front(), kStandRange, "song_jin regroup"); r && *r != TickResult::idle) return *r;
+            run_->refusals = 0;
+        }
         if (const auto r = reach(io, run_->def->map, gate.at, float(gate.radius) * 0.6f, "song_jin gate")) return *r;
         if (io.now_ms < next_) return TickResult::working;
         next_ = io.now_ms + ms("decision_ms");
@@ -828,7 +842,10 @@ class SongJin final : public Activity {
                 return TickResult::working;
             }
             return late ? end(P::rejected, state) : TickResult::working;
-        case Step::gate: return late ? end(P::rejected, "server did not move role") : TickResult::working;
+        case Step::gate:
+            if (!late) return TickResult::working;
+            if (run_ && ++run_->refusals == kGateRefusals) std::cout << "song-jin=GATE-REFUSED times=" << run_->refusals << "\n" << std::flush;
+            return end(P::rejected, "server did not move role");
         case Step::revive:
             if (role(io, 16) > 0) return end(P::confirmed, "server hp=" + std::to_string(role(io, 16)));
             return late ? end(P::rejected, "server hp=0") : TickResult::working;
@@ -945,8 +962,10 @@ public:
             // Đang ở trong trận mà chưa biết: bộ não dựng lại sau khi người trả nhân vật. Trận này đã đếm lúc vào.
             if (const auto* def = battle_at(here(io))) begin(def, now);
         }
-        if (frame.command == 161 && ev.relocation && ev.relocation->id == io.view.session.role_id && pending_ && pending_->step == Step::gate)
+        if (frame.command == 161 && ev.relocation && ev.relocation->id == io.view.session.role_id && pending_ && pending_->step == Step::gate) {
+            if (run_) run_->refusals = 0;
             (void)close(io.finish, contracts::RequestPhase::confirmed, "server moved role to x=" + std::to_string(ev.relocation->x) + ";y=" + std::to_string(ev.relocation->y));
+        }
         if (frame.command == 50061 && ev.activity.board && run_) see_board(*ev.activity.board, now);
         if (run_ || now < reviewed_at_) return;
         reviewed_at_ = now + ms("decision_ms");
