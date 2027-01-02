@@ -19,6 +19,9 @@ không nội suy trong thời gian hiệu ứng như client. Gói 112 lấy vị
 Người khác đi (107) thì ghi điểm đến, dừng (413) thì ghi chỗ dừng, vì ktmcore chỉ ghi vị trí cho quái. Thiếu phần này thì bot giữ mãi chỗ lúc mới thấy
 người đó. Ca thật QA 175, 01/01/2027 19:08: năm bot đứng cùng chỗ hẹn Vượt ải mà ba bot chỉ đếm được 2 tới 3 người rồi tự tan đội (KiemTheMobile#395).
 
+Server trả chỗ đứng của một con quái (211, khi Hunter hỏi) thì ghi vào World. ktmcore chỉ ghi cho quái đã qua hàng đợi dựng hình của client, bot không chạy
+hàng đợi đó (KiemTheMobile#496).
+
 ## Người điều khiển bot (KiemTheMobile#294)
 
 `GameConnection::relay`, `transfer_waiting`, `settle_control` (`connection.hpp`). Session không biết ai đang giữ quyền: worker chỉ gọi khi đúng

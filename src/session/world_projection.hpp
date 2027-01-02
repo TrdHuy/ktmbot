@@ -109,6 +109,7 @@ public:
                     if(monotonic_ms>observed_at_)observed_at_=monotonic_ms;
                     displace(*event);
                     walk(*event);
+                    locate(decoded);
                     count(decoded,*event,before_level,before_hp);
                     // The pinned GameServer's 124 handler emits the owning
                     // role's move-speed sync after OnEnterMap. Core does not
@@ -195,6 +196,17 @@ private:
         if(auto who=world_->character.actor(row.number(1));who&&!who->fields.empty()&&row.number(at)>0&&row.number(at+1)>0){
             who->set(13,row.number(at));who->set(14,row.number(at+1));
         }
+    }
+    // Server trả chỗ đứng của một con quái (211). ktmcore chỉ ghi cho quái đã qua hàng đợi dựng hình của client, bot không có hàng
+    // đợi đó nên gói bị bỏ (KiemTheMobile#496).
+    void locate(const ktmcore::serialization::Frame& frame){
+        if(frame.command!=211||map_resync_required_)return;
+        auto fields=ktmcore::serialization::decode_message(*full_schema_,"load_already_data",frame.body,{1,2,3});
+        if(!fields)return;
+        const ktmcore::state::Entity row(std::move(*fields));
+        const auto mob=world_->population.monsters.find(row.number(1));
+        if(mob==world_->population.monsters.end()||!mob->second||row.number(2)<=0||row.number(3)<=0)return;
+        mob->second->set(6,row.number(2));mob->second->set(7,row.number(3));mob->second->set(8,row.number(4));
     }
     void bind(ktmcore::serialization::Object initial){
         world_->bind(std::move(initial));

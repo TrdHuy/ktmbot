@@ -186,9 +186,40 @@ static void others(){
     for(int i=0;i<20&&!r.mover->arrived();++i)r.tick(*r.mover);
     check(r.mover->arrived()&&r.outcomes.size()==1&&r.outcomes[0].evidence==c::Evidence::client_prediction,"tới nơi như thường");
 }
+// KiemTheMobile#496, ca thật kttcd55374 02/01/2027 05:35:34: có người khác tới gần (gói 110) thì server đặt cả nhóm quái về chỗ cũ mà không
+// gửi gói nào. Bot đứng ngay chỗ nó nhớ mà đòn nào cũng bị ack 2. Hỏi lại bằng 211 thì biết chỗ thật của cả nhóm.
+static void silent_reset(){
+    Rig r;auto& mobs=r.receiver.world.population.monsters;
+    std::erase_if(r.role().fields,[](const auto& f){return f.first==28;});
+    r.role().fields.emplace_back(28,s::Value{s::List{s::Value{s::Object{{2,{I(194)}},{3,{I(1)}}}}}});
+    const std::map<I,I> truth{{101,5402},{102,5442}};   // server; bot nhớ 5240 và 5260
+    for(const auto& [id,x]:std::map<I,I>{{101,5240},{102,5260}})mobs[id]=std::make_shared<Entity>(s::Object{
+        {1,{id}},{6,{x}},{7,{I(5588)}},{9,{I(320)}},{11,{I(2300)}},{12,{I(2)}}});
+    check(r.hunter->hunt({63,2300,5,0,0,"7156"}),"nhận mục tiêu săn");
+    unsigned far=0;bool struck=false;
+    for(std::size_t i=0,seen=0;i<100&&!struck;++i){
+        check(r.tick(*r.hunter)!=c::TickResult::failed,"không dừng săn");
+        for(;seen<r.sent.size();++seen){
+            const auto f=r.sent[seen];
+            if(f.command==211){
+                const std::string body(f.body.begin(),f.body.end());check(body.starts_with("17:"),"211: <role>:<quái>");
+                const I id=std::stoll(body.substr(3));
+                r.packet(211,"load_already_data",{{1,{id}},{2,{truth.at(id)}},{3,{I(5588)}},{4,{I(2)}},{7,{truth.at(id)}},{8,{I(5588)}}});
+            }else if(f.command==45009){
+                const I at=r.last(45009,"c2_g_use_skill").number(4);
+                struck=std::any_of(truth.begin(),truth.end(),[&](const auto& m){return std::abs(m.second-at)<=80;});
+                if(struck)break;
+                ++far;r.packet(45009,"g2_c_use_skill_result",{{1,{I(2)}}});
+            }
+        }
+    }
+    check(far==1&&struck,"một lần ack 2 rồi đánh đúng chỗ thật của quái, ack 2: "+std::to_string(far));
+    check(r.count(211)==2,"hỏi lại cả nhóm, mỗi con một lần");
+    check(mobs.at(102)->number(6)==5442&&mobs.at(101)->number(7)==5588,"ghi chỗ đứng server trả");
+}
 int main(){try{
     dash(45016);dash(45020);
     interrupted_walk(45016,200);interrupted_walk(45020,1000);
-    others();
+    others();silent_reset();
     std::cout<<"displaced=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"displaced=FAIL "<<e.what()<<"\n";return 1;}}

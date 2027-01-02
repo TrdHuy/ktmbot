@@ -662,7 +662,15 @@ Hunter không trả `reload` ở bất kỳ nhánh nào (`TickResult` không cò
 | Nhánh | Trước | Sau | Client |
 |---|---|---|---|
 | ack 0 (`None`) hoặc 7 (`No_Target_Found`) sau đòn | `TickResult::reload` | Bỏ mục tiêu này, nhịp sau chọn mục tiêu khác (hoặc đánh lại khi quái còn thấy); tính vào `hunt_reject_limit`, quá giới hạn thì như cũ `failed` (bộ não dừng, bot vẫn đứng trong game) | `KTTCPSkilManager.cs:160-225`: chỉ báo lỗi, `ChangeAutoFightTarget` khi 2, 7, 9 |
+| Ack 2 quá `hunt_reject_limit` lần liền (KiemTheMobile#496) | `failed`, bộ não dừng | Bỏ con đó trong `reply_ms` rồi đánh con khác hoặc sang bãi khác, log `main-hunt=RETARGET actor= ack=2`; đếm lại từ đầu, không bao giờ `failed` | như trên |
 | Sau ack 2 không có chặng đồng bộ nào đi được | `TickResult::reload` để lấy vị trí từ server | Bỏ mục tiêu đó, chọn mục tiêu khác ở nhịp sau, log `main-hunt=RETARGET actor= reason=no-resync-leg` | như trên |
+
+Vị trí quái sau ack 2 (KiemTheMobile#496): server dời quái về `StartPos` mà không gửi gói nào (`Monster.Reset`, `Monster_AI.cs`) mỗi khi có
+thêm người thấy nó (`Global.cs:5902` thêm lại luồng quái, `KTMonsterTimerManager_Monster.cs`), cả nhóm cùng lúc. Ca thật `kttcd55374` 02/01/2027
+05:35:33: gói 110 (người khác tới) rồi 0,7 giây sau đòn nào cũng bị ack 2 dù bot đứng ngay chỗ nó nhớ. Hunter gửi 211
+`<role>:<quái>` cho mọi quái còn sống đang thấy, như client hỏi khi quái vừa hiện; server trả chỗ đứng thật, `WorldProjection` ghi vào
+World. Chỗ mới khác chỗ lúc bị từ chối thì đuổi tới như thường; vẫn chỗ cũ thì mới đi chặng đồng bộ `resync=1`. Test:
+`tests/gameplay/displaced_test.cpp` (`silent_reset`), `tests/hunter_test.cpp` (`out_of_range_forever`).
 
 Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_gameplay_combat_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`): ack 7 và ack 0 không dừng săn, Hunter đánh tiếp.
 

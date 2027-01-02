@@ -424,6 +424,12 @@ class SourceTest(unittest.TestCase):
         for chunk in (64, 150, 200, 1 << 12):
             self.assertEqual(earlier_maps(path, path.stat().st_size, ['a'], chunk), {'a': 30}, chunk)
 
+    def test_stopped_brain_is_reported(self):
+        # KiemTheMobile#496: worker ghi brain-failed= rồi đặt status quarantined; bot vẫn ở trong game nên phải có cảnh báo.
+        add_bot(self.db, 'a', 11, status='quarantined')
+        self.assertEqual(self.bot()['state'], 'quarantined')
+        self.assertIn(('a', 'Bộ não ngừng chơi, bot đứng yên trong game'), self.alerts())
+
     def test_two_bots_do_not_mix(self):
         add_bot(self.db, 'a', 11)
         add_bot(self.db, 'b', 12)
