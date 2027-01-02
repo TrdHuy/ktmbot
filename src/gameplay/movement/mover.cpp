@@ -978,7 +978,8 @@ public:
         if(cmd==161&&ev.relocation&&walk_&&ev.relocation->id==io.view.session.role_id&&
            contracts::same_authority(walk_->request.session,io.view.session))corrected_=cmd;
         // Server cho sống lại hoặc dồn về khu an toàn (119 của chính role, cả khi chưa ngã: hết trận Tống Kim): đường đang đi hết đúng.
-        if(ev.close_revival&&walk_&&contracts::same_authority(walk_->request.session,io.view.session)){corrected_=cmd;stopped_at_=0;}
+        // Chỉ gói 119: close_revival còn bật ở mỗi gói máu 166 của chính role.
+        if(cmd==119&&ev.close_revival&&walk_&&contracts::same_authority(walk_->request.session,io.view.session)){corrected_=cmd;stopped_at_=0;}
         // Server bỏ im lặng mọi C107 trong 1 giây kể từ lúc ngã, kể cả khi đã sống lại (KT_TCPHandler_Moving.cs:72).
         if(io.view.server_state){
             const bool down=role_dead(io.view);

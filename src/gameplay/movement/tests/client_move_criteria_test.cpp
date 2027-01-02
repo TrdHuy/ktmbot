@@ -144,6 +144,14 @@ int main(){try{
         check(w.sent==std::vector<int>{107},"đường cũ đã hết, không C413");
     }
     {
+        // Gói máu 166 cũng bật close_revival, khoảng nửa giây một lần: không được ngắt đường đang đi.
+        World w=world();auto m=mover();
+        check(m->go(goal),"giao đích");w.tick(*m,0);w.tick(*m,300);
+        ktmcore::session::WorldEvent health;health.close_revival=true;
+        w.with([&](c::GameIo& io){m->observe({166,{}},health,io);return 0;});
+        w.tick(*m,10);check(m->walking()&&w.sent==std::vector<int>{107},"cập nhật máu: vẫn đi tiếp đường cũ");
+    }
+    {
         // 3c. 200162: ngã rồi sống lại ngay. Server bỏ C107 trong 1 giây kể từ lúc ngã nên phải chờ hết rồi mới gửi.
         World w=world();auto m=mover();
         hurt(w,*m,0);w.now+=100;revived(w,*m,8685,2800);
