@@ -147,6 +147,27 @@ void when(){
     w.heart(10,55,kWednesday+1);check(!w.ready(),"thứ Năm không có trận");
     Rig n(true,false);check(!n.ready(),"NPC không còn cửa cho cấp này: không đi");
 }
+// Đòi dọn túi trước giờ báo danh (KiemTheMobile#520). Trận 11 giờ, báo danh từ 10:50.
+void tidies(){
+    const auto asks=[](Rig& r,I hour,I minute){r.w.now+=600;r.heart(hour,minute);return r.x->bag_slots();};
+    Rig r;r.set(25,a::kSongJinBagSlots-1);
+    check(asks(r,10,39)==0,"còn sớm: không đòi");
+    check(asks(r,10,40)==a::kSongJinBagSlots&&!r.ready(),"mười phút trước giờ báo danh: đòi dọn, chưa đi");
+    check(asks(r,10,50)==a::kSongJinBagSlots&&asks(r,11,5)==a::kSongJinBagSlots&&!r.ready(),"trong giờ vào trận vẫn thiếu ô: đòi tiếp");
+    check(asks(r,11,10)==0,"hết giờ vào trận: thôi");
+    (void)asks(r,10,45);r.set(25,a::kSongJinBagSlots);check(asks(r,10,45)==0&&asks(r,10,55)==0&&r.ready(),"đủ ô: không đòi nữa, tới giờ thì đi");
+    r.set(25,a::kSongJinBagSlots-1);check(asks(r,10,45)>0,"lại thiếu");
+    r.set(4,0);check(asks(r,10,45)==0,"chưa vào phái: không đòi");r.set(4,3);
+    r.set(5,95);check(asks(r,10,45)==0,"không có trận cho cấp này: không đòi");r.set(5,57);
+    r.config(false);check(asks(r,10,45)==0,"tắt: không đòi");r.config(true);
+    check(asks(r,10,45)>0,"bật lại thì đòi");r.x->interrupted({});check(r.x->bag_slots()==0,"mất kết nối: thôi");
+    Rig closed(true,false);closed.set(25,1);check(asks(closed,10,45)==0,"không có cửa báo danh: không đòi");
+    Rig in;in.set(25,1);check(asks(in,10,55)>0,"trước khi vào");in.enter();check(asks(in,11,0)==0,"đang trong trận: không đòi");
+    in.land(kTown,200,200);check(asks(in,11,5)==0&&asks(in,16,45)==0,"đã xong trận này, đủ số trận hôm nay: không đòi");
+    Rig two;two.keys=R"(,"song_jin_per_day":2)";two.config(true);two.enter();two.land(kTown,200,200);two.set(25,1);
+    check(asks(two,11,5)==0&&asks(two,16,45)==a::kSongJinBagSlots,"còn lượt: trận vừa xong không đòi, trước trận sau thì đòi");
+    Rig full;full.help();full.errand.wanted={0,false,645,2};full.set(25,a::kSongJinBagSlots+1);check(asks(full,10,45)==a::kSongJinBagSlots+2,"thiếu hai lệnh bài: đòi thêm hai ô");
+}
 void registers(){
     Rig r;r.npc(kActor,kJinNpc,260,200);r.set(13,260);(void)r.tick(3);   // role 17 lẻ: Kim trước
     check(r.count(50004)==1,"mở hội thoại NPC Kim");
@@ -308,7 +329,7 @@ void loots(){
 }
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"registers",&registers},{"battle",&battle},{"switched-off",&switched_off},{"silence",&silence},{"blocked-spots",&blocked_spots},{"stranded",&stranded},{"battles",&battles},{"errands",&errands},{"loots",&loots}})
+    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"tidies",&tidies},{"registers",&registers},{"battle",&battle},{"switched-off",&switched_off},{"silence",&silence},{"blocked-spots",&blocked_spots},{"stranded",&stranded},{"battles",&battles},{"errands",&errands},{"loots",&loots}})
         try{run();std::cerr<<"song-jin "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"song-jin "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cerr<<"song-jin checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }

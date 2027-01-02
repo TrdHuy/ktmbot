@@ -476,7 +476,7 @@ python3 -I board.py --config <config.json> report --pr ktmbot#262 --ticket 389 \
 
 **Agent biết PR đã được approve**
 
-Owner approve trên trang hay trên GitHub đều được: lượt lấy GitHub kế tiếp (2 phút) thấy approve đúng commit mới nhất thì xếp một tin tự động cho phiên mở PR. Phiên đang nghỉ được gọi dậy, phiên đang bận nhận ở lượt kế tiếp, phiên đang hỏi Owner thì chờ Owner trả lời xong. Trang ghi "Anh đã approve" kèm việc agent đã được báo chưa. Đẩy commit mới sau approve thì PR quay lại bảng với chữ "Duyệt lại".
+Owner approve trên trang hay trên GitHub đều được: lượt lấy GitHub kế tiếp (2 phút) thấy approve đúng commit mới nhất thì xếp một tin tự động cho phiên mở PR. Phiên đang nghỉ được gọi dậy một lần cho mọi PR: khi `approve_quiet_seconds` giây (mặc định 300) không có approve mới, chậm nhất là `approve_max_seconds` giây (mặc định 900) từ PR đầu, vì mỗi lần gọi dậy agent phải đọc lại cả cuộc chat (KiemTheMobile#512). Owner nhắn phiên trong lúc đó thì tin approve đi kèm luôn. Phiên đang bận nhận ở lượt kế tiếp, phiên đang hỏi Owner thì chờ Owner trả lời xong. Trang ghi "Anh đã approve" kèm việc agent đã được báo chưa. Đẩy commit mới sau approve thì PR quay lại bảng với chữ "Duyệt lại".
 
 **Trả lời agent**
 

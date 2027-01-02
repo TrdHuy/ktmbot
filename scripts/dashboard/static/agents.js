@@ -96,6 +96,7 @@ function keepApprovals() {
   }
 }
 const TOLD = {queued: 'agent đang bận, sẽ biết ở lượt kế tiếp', sending: 'đang báo cho agent', delivered: 'agent đã được báo', failed: 'chưa báo được cho agent'};
+const toldText = t => t.state === 'queued' && t.wake_at ? `sẽ báo agent lúc ${new Date(t.wake_at * 1000).toLocaleTimeString('vi-VN', {hour: '2-digit', minute: '2-digit'})}` : TOLD[t.state];
 const pullId = p => `pr-${p.repo.split('/')[1]}-${p.number}`;
 // Chữ của agent luôn là chữ thường; chỉ đoạn http(s) thành link bấm được.
 const linked = text => text.split(/(https?:\/\/[^\s)]+)/).map((x, i) => i % 2 ? link(x.replace(/^https?:\/\/[^/]+\//, '…/'), x) : x);
@@ -158,7 +159,7 @@ function pullItem(p) {
       el('span', {}, 'Phiên: ', p.agents.length ? p.agents.map(a => a.name).join(' hoặc ') : 'chưa rõ'),
       el('span', {}, 'Ticket: ', p.tickets.length ? ticketLinks(p.tickets).flatMap((x, i) => i ? [' ', x] : [x]) : 'không ghi'),
       el('span', {className: kind}, ci), el('span', {}, `chờ ${ago(p.since)}`),
-      p.approved && el('span', {className: p.told?.state === 'failed' ? 'bad' : 'ok'}, `Anh đã approve${p.told ? ', ' + TOLD[p.told.state] : ''}`), p.draft && el('span', {}, 'PR nháp'), p.conflict && el('span', {className: 'bad'}, 'Có xung đột'), !p.report && !p.draft && el('span', {className: 'warn'}, 'Chưa có báo cáo'),
+      p.approved && el('span', {className: p.told?.state === 'failed' ? 'bad' : 'ok'}, `Anh đã approve${p.told ? ', ' + toldText(p.told) : ''}`), p.draft && el('span', {}, 'PR nháp'), p.conflict && el('span', {className: 'bad'}, 'Có xung đột'), !p.report && !p.draft && el('span', {className: 'warn'}, 'Chưa có báo cáo'),
       p.stale_approval && el('span', {className: 'warn'}, 'Có commit mới sau khi anh approve')),
     p.report?.ask && el('p', {}, linked(p.report.ask))), button));
 }
