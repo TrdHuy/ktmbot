@@ -669,6 +669,28 @@ struct GuildWarDef {
     std::vector<int> selections;                         // các lựa chọn ở hội thoại đầu dẫn tới lời gọi đó; mỗi lúc server chỉ hiện một (tuyên chiến hoặc nhận thưởng)
 };
 
+// Contract Thiên Võ Đường (KiemTheMobile#517): Config/KT_Activity/Dojo.xml. Nghĩa từng trường ghi ở đầu file đó.
+struct DojoFoe { int monster = 0; Point at; };
+enum class DojoStepKind : int { choose, go, kill, rescue, reach, join };
+struct DojoStep {
+    DojoStepKind kind = DojoStepKind::go;
+    int map = 0;
+    Point at;
+    int radius = 0;                                      // chỉ của reach
+    std::vector<DojoFoe> foes;                           // Targets trải ra từng con, ghép với Points theo đúng thứ tự
+    [[nodiscard]] int count() const { return kind == DojoStepKind::reach ? 1 : int(foes.size()); }   // phần của bước này trong total
+};
+struct DojoStage { int id = 0; std::vector<DojoStep> steps; };
+struct DojoKit { int faction = 0, route = 0; std::vector<int> skills; };
+struct DojoDef {
+    int skill_level = 0;                                 // SkillLevel
+    int max_mana_percent = 0;                            // MaxManaPercent
+    int boss = 0;                                        // mã trùm gọi lâu la; 0 là không có
+    std::vector<DojoFoe> calls;                          // CallTargets, CallPoints: không tính vào số đếm
+    std::vector<DojoStage> stages;
+    std::vector<DojoKit> kits;
+};
+
 // Contract Thương Hội (KiemTheMobile#388): Config/KT_Task/FirmTask.xml. Nhiệm vụ thì ở SystemTasks.xml, quests_of_kind(QuestKind::firm).
 // Mốc thưởng: trả xong nhiệm vụ thứ count trong tuần (không tính nhiệm vụ đã hủy) thì được thêm number món item.
 struct FirmMilestone { int count = 0; int item = 0; int number = 0; };
@@ -764,6 +786,8 @@ public:
     [[nodiscard]] virtual std::optional<MilitaryCampDef> military_camp() const { return {}; }
     // KiemTheMobile#398. Server không có GuildWarConfig.xml, thiếu giờ, hoặc không đọc được Quan Lãnh Thổ, thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::optional<GuildWarDef> guild_war() const { return {}; }
+    // KiemTheMobile#517. Server không có Dojo.xml, hoặc Enable="false", thì rỗng, không phải lỗi nạp. File sai thì ghi gamedata=WARN và cũng rỗng.
+    [[nodiscard]] virtual std::optional<DojoDef> dojo() const { return {}; }
     // KiemTheMobile#393. Server không có KnowledgeChallenge.xml, hoặc không có giờ mở, thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::optional<LanternDef> lantern() const { return {}; }
     // KiemTheMobile#390. Theo tier tăng dần. Server không có file thì rỗng, không phải lỗi nạp.

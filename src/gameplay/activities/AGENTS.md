@@ -20,6 +20,8 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `contract/guild_war.hpp`: hoạt động Tranh đoạt lãnh thổ, xem mục cùng tên.
 
+`contract/dojo.hpp`: chuỗi người mới Thiên Võ Đường, xem mục cùng tên.
+
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
 `contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Đã cài đặt ở `gifts.cpp`.
@@ -1095,6 +1097,84 @@ nhiệm vụ thì im lặng; ngã thì không quay lại; tắt `help_go` thì k
 ### Để sau
 
 Giúp việc khác ngoài đánh quái (hái hộ, hộ tống, dẫn đường); hiểu tên map viết bằng chữ; đi cùng người chơi rủ đi Tiêu Dao Cốc, Bí Cảnh.
+
+## Thiên Võ Đường (contract KiemTheMobile#517)
+
+Chưa cài đặt. Hoạt động id `dojo`, mặc định bật (`activity_dojo`). Hàm thuần ở `contract/dojo.hpp`. Kịch bản ở `Config/KT_Activity/Dojo.xml`, đọc qua `GameData::dojo()`.
+
+**Server làm gì** (`GameEvents/Dojo/`, PR KiemTheMobile.GameServer#88):
+
+- Nhân vật mới không có nhiệm vụ chính mà vào chuỗi 10 chặng: chọn phái để thử, đánh mộc nhân, đánh võ sư, cứu làng, hạ trùm, rồi bái sư.
+- Gói 50155 là trạng thái đầy đủ. Server gửi lúc vào game (trước gói 106) và sau mỗi thay đổi. Client gửi `"action:phái:nhánh"`.
+- Đang thử thì role mang phái, nhánh, chiêu và đồ cho mượn. Server không cho nhận nhiệm vụ, không cho vào phái thật.
+- Quái của chuỗi chỉ chủ nhân thấy và đánh được.
+
+### Khi nào chạy
+
+- `ready` khi có `GameData::dojo()`, khóa bật, và gói 50155 gần nhất có `stage > 0`. Không đoán từ cấp. Thiếu một điều thì bot chơi như cũ.
+- Khi đó đây là việc duy nhất. Bộ não dừng mọi việc khác, xem `gameplay/AGENTS.md`, mục cùng tên.
+- Không nằm trong `activity_order`. `unfinished` đúng suốt chuỗi. Không có `memory()`: vào lại game thì làm tiếp theo gói của server.
+- **Tắt khóa giữa chuỗi:** bot đứng yên, chỉ Sống sót chạy. Lý do trên dashboard: "đang ở Thiên Võ Đường nhưng hoạt động này đang tắt". Bật lại thì làm tiếp.
+
+### Chọn phái
+
+1. `dojo_kits` lọc các bộ server sẽ nhận. `Builder::rank` xếp theo `build_faction`, `build_branch`, `build_branch_auto`. Lấy bộ đầu tiên.
+2. Phái chỉ định không hợp giới tính hoặc không có trong `Kits` thì lấy bộ kế tiếp, ghi log.
+3. Server từ chối (`refusal` có chữ) thì chờ `kDojoRetryMs` rồi xin lại. Đủ `kDojoTries` lần thì sang bộ kế tiếp; hết danh sách thì vòng lại đầu. Không đổi bộ ngay vì server cũng từ chối
+   khi bot đang gục hoặc vừa đánh xong.
+4. Đã có `faction`, `route` trong gói thì giữ suốt chuỗi và bái sư đúng bộ đó. Lúc bái sư bị từ chối thì chỉ xin lại, không đổi phái: lý do thường là túi đầy.
+
+### Từng bước
+
+Mỗi nhịp gọi `dojo_task`:
+
+| Việc | Bot làm |
+|---|---|
+| `choose`, `join` | Gửi `1:phái:nhánh` hoặc `3:phái:nhánh`, chờ gói 50155 mới tới `reply_ms` |
+| `go` | Gửi `2:0:0`. Server đổi map bằng 162, trả lời qua `ServerTrip`. Không tự đi bộ sang map khác |
+| `kill` (cả cứu dân) | Giao Hunter con của `dojo_prey`: `areas` là chỗ đứng, `special = true` để luật quá sức không bỏ việc. Có gói mới hoặc thấy quái khác thì tính lại |
+| `reach` | Mover tới `step.at`, cách không quá `step.radius` |
+| `wait` | Chờ gói sau |
+| `unknown` | `Dojo.xml` của bot khác của server: ghi `MISMATCH`, đứng yên, báo lý do |
+
+- Số đã hạ lấy từ `done` của gói, không lấy từ Hunter: võ sư chỉ đánh tới 10% máu rồi biến mất, không chết.
+- Mỗi yêu cầu là một ý định trong nhật ký: `dojo.choose`, `dojo.go`, `dojo.join`, `dojo.map`, `dojo.revive`.
+- **Đòn báo trước:** Hunter tự né, xem `combat/AGENTS.md`, "Đòn báo trước".
+
+### Gục và kẹt
+
+- **Gục:** hoạt động bấm hồi sinh bằng `ServerTrip::revive`, như Bí Cảnh. Sống sót chỉ biết về thành, còn ở đây server cho đứng dậy ngay trong map. `revive_per_hour` không áp dụng.
+  Khóa `revive` tắt thì nằm chờ và báo lý do.
+- **Kẹt:** `stage`, `done`, map không đổi suốt `kDojoStuckMs` thì ghi `STUCK` kèm việc đang làm và lý do của Hunter hoặc Mover, đưa lên `status().reason`, hỏi lại trạng thái bằng `0:0:0`, rồi
+  làm lại. Còn kẹt thì cứ mỗi `kDojoStuckMs` lặp lại một lần. Không bao giờ bỏ chuỗi.
+- Bản đồ riêng hết giờ thì server đưa về võ đường và gửi `next = 2`: bấm `go` như thường.
+
+### Sau bái sư
+
+`stage = 0`: hoạt động hết việc. Server báo nhiệm vụ chính trước `NextTask` là đã xong (gói 125 rồi 139), nên chính tuyến tự thấy `NextTask`. Chiêu thử yếu dần theo `fade`.
+
+### Log
+
+`dojo=ENTER stage= done=`, `dojo=CHOOSE faction= route= wanted=`, `dojo=STAGE stage= done= total= title=`, `dojo=GO map=`, `dojo=DOWN stage= count=`, `dojo=REFUSED action= text=`,
+`dojo=STUCK stage= done= map= job= reason=`, `dojo=MISMATCH stage= total=`, `dojo=JOIN faction= route=`, `dojo=DONE fade=`, `dojo=SKIP reason=` (khi lý do đổi). Né vệt: `main-hunt=DODGE` của Hunter.
+
+### Phải làm thêm
+
+- `libs/gametypes`: `load_dojo`. Session: giải mã 50155, trường 6, 7 của 50050 (`src/session/AGENTS.md`).
+- Combat: né đòn, chi phí chiêu thử. Build: `rank`. Bộ não và `joined_faction()`: `gameplay/AGENTS.md`.
+
+### Tiêu chí xong
+
+Ba file `tests/dojo_criteria_test.cpp` ở `activities`, `build`, `combat`, sau cờ `KTMBOT_DOJO_CRITERIA`; PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả:
+
+- Không có `Dojo.xml`, `Enable="false"`, hoặc chưa có gói 50155: không gửi gói nào, các việc khác chạy như cũ.
+- Đi hết 10 chặng theo gói giả; mỗi yêu cầu gửi một lần cho tới khi có trả lời; bái sư đúng phái đã chọn.
+- Trong chuỗi: không gói nhận nhiệm vụ, vào phái, mua, bán, mặc, cường hóa, tổ đội.
+- Bị từ chối đủ số lần thì xin bộ kế tiếp. Rớt mạng giữa chặng 5 thì vào lại đánh nốt phần còn lại.
+- Gục quá `revive_per_hour` lần vẫn đứng dậy đánh tiếp. Không tiến triển thì có `STUCK` và lý do.
+- Tắt khóa giữa chuỗi: đứng yên, có lý do; bật lại thì làm tiếp.
+- Config server thật: mọi `Kit` có trong `Faction.xml`, mọi chỗ đứng đi tới được từ chỗ vào map.
+- Chạy thật trên server thử: một bot nam, một bot nữ đi từ tạo nhân vật tới khi nhận `NextTask`.
 
 ## Contract dùng
 

@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -52,4 +53,14 @@ struct Ports { Mover& mover; ClickClock* clicks = nullptr; Pick pick; };
                                                                   int level, int points,
                                                                   const std::map<int, int>& current,
                                                                   const std::vector<std::pair<int, int>>& wanted);
+
+// Chọn phái thử của Thiên Võ Đường (KiemTheMobile#517; tiêu chí xong: tests/dojo_criteria_test.cpp).
+// faction, branch, branch_auto: khóa build_faction, build_branch, build_branch_auto. role: mã nhân vật.
+struct PickRule { int faction = 0, branch = 0; std::string branch_auto; std::int64_t role = 0; };
+// among xếp lại, mỗi bộ đúng một lần, cùng cách join_faction chọn hôm nay:
+//  - Phái: rule.faction nếu among có; không thì pick(số phái của among, kể theo thứ tự xuất hiện). Sau đó tới các phái kế tiếp, hết danh sách thì vòng lại đầu.
+//  - Nhánh trong phái: rule.branch nếu among có; không thì physical, magic là nhánh đầu tiên đúng loại, còn lại là nhánh thứ role % số nhánh của phái trong
+//    factions. Sau đó là các nhánh khác theo thứ tự của among.
+[[nodiscard]] std::vector<FactionPick> rank_picks(const std::vector<ktmbot::contracts::FactionDef>& factions, const std::vector<FactionPick>& among,
+                                                  const PickRule& rule, const Pick& pick);
 } // namespace ktmbot::gameplay::build

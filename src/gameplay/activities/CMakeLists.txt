@@ -213,3 +213,10 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-song-jin-errand-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_song_jin_errand_criteria COMMAND ktmbot-gameplay-song-jin-errand-criteria-test)
 endif()
+
+# Tiêu chí xong của contract Thiên Võ Đường (KiemTheMobile#517). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_DOJO_CRITERIA)
+  add_executable(ktmbot-gameplay-dojo-criteria-test tests/dojo_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-dojo-criteria-test PRIVATE ktmbot_gameplay_activities)
+  add_test(NAME module_gameplay_dojo_criteria COMMAND ktmbot-gameplay-dojo-criteria-test)
+endif()
