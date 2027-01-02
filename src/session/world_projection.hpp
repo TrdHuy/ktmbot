@@ -99,7 +99,8 @@ public:
                         ++unknown_;
                         // Core has no state for the pickup echo and delegates it to the
                         // host. Without it a live ground pickup can never be confirmed.
-                        if(decoded.command==150&&observer_){
+                        // Trả lời đơn xin vào gia tộc (50083) cũng vậy, bot chờ nó để đóng đơn (KiemTheMobile#487).
+                        if((decoded.command==150||decoded.command==50083)&&observer_){
                             ktmcore::session::WorldEvent delegated;delegated.handled=false;
                             observer_(decoded,delegated,monotonic_ms);
                         }

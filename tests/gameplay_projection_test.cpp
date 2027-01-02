@@ -34,15 +34,17 @@ int main(){
         check(!projection.view(wrong).fresh_for(wrong),"connection generation mismatch");
         wrong=identity; wrong.world_id="other";
         check(!projection.view(wrong).fresh_for(wrong),"world mismatch");
-        int chats=0,echoes=0,others=0;
+        int chats=0,echoes=0,applies=0,others=0;
         projection.set_observer([&](const ser::Frame& f,const k::session::WorldEvent& e,std::uint64_t t){
             if(f.command==159){check(e.profile.row.has_value()&&t==200,"typed compressed chat event");++chats;}
             else if(f.command==150){check(!e.handled&&t==190&&std::string(f.body.begin(),f.body.end())=="77:501","raw pickup echo");++echoes;}
+            else if(f.command==50083){check(!e.handled&&t==192,"trả lời đơn xin vào gia tộc");++applies;}
             else ++others;
         });
         projection.observe({150,ktmbot::protocol::bytes("77:501")},1000,190);
         projection.observe({59999,ktmbot::protocol::bytes("77:501")},1000,191);
-        check(echoes==1&&others==0,"only the core-delegated pickup echo reaches the host");
+        projection.observe({50083,ktmbot::protocol::bytes("0")},1000,192);
+        check(echoes==1&&applies==1&&others==0,"chỉ hai gói core không xử lý mà bot cần mới tới bộ não (KiemTheMobile#487)");
         auto chat=ser::encode_message(*catalog,"sprite_chat",{{1,{std::string{"QA"}}},
             {2,{std::string{"QA"}}},{3,{std::string{"test"}}},{4,{std::int64_t{1}}}});
         check(bool(chat),"chat encode");

@@ -458,6 +458,16 @@ static void clan_cases(){
         check(r.phases("rejected")==1&&r.phases("timed_out")==0,"đơn không ai trả lời trong reply_ms: rejected");
         check(r.unsaved==0,"đơn không ai trả lời: nhật ký ý định ghi được, bot không bị khóa");
     }
+    {   // Đang chờ duyệt mà đổi map thì World::family mất danh sách: xin lại danh sách rồi gửi đơn tiếp (KiemTheMobile#487).
+        Rig r;auto k=so::make_clan(data);k->set_behavior_config(cfg(join));
+        r.tick(*k);r.deliver({k.get()},families(r.schema,{{77,"ThienHa"}}));r.tick(*k);
+        r.deliver({k.get()},text(50083,"0"));r.tick(*k);
+        r.receiver.world.family.clear();
+        r.tick(*k,21000);r.tick(*k);
+        check(r.count(50085)==2&&!r.logged("not-joinable"),"mất danh sách: xin lại");
+        r.deliver({k.get()},families(r.schema,{{77,"ThienHa"}}));r.tick(*k);
+        check(r.count(50083)==2,"rồi gửi đơn tiếp");
+    }
     {   // Không có gia tộc tên đó: không gửi đơn, sau social_retry_ms xin lại danh sách.
         Rig r;auto k=so::make_clan(data);k->set_behavior_config(cfg(R"({"family_mode":"join","family_name":["KhongCo"],"social_retry_ms":20000})"));
         r.tick(*k);r.deliver({k.get()},families(r.schema,{{77,"ThienHa"}}));
@@ -557,6 +567,16 @@ static void found_cases(){
         check(r.count(50082)==1&&r.body(50082)=="17:ThienHa"&&r.count(50083)==0&&r.phases("start")==1,"lập gia tộc 50082 \"roleID:tên\"");
         r.deliver({k.get()},text(50082,"0"));r.tick(*k);
         check(r.phases("confirmed")==1&&r.logged("family=CREATE name=ThienHa")&&r.unsaved==0,"server nhận: confirmed");
+    }
+    {   // Server báo thẻ gia tộc trước câu trả lời lập (KiemTheMobile#487): nhận danh sách mới, biết mình đã vào, mở bảng để duyệt đơn.
+        Rig r(ready);auto k=so::make_clan(data);k->set_behavior_config(cfg(found));
+        r.tick(*k);r.deliver({k.get()},families(r.schema,{{78,"Khac"}}));r.tick(*k);
+        r.deliver({k.get()},text(50122,"17:0:0:77:1:0"));r.deliver({k.get()},text(50082,"0"));
+        for(int i=0;i<3;++i)r.tick(*k);
+        check(r.count(50085)==2,"lập xong: xin danh sách mới");
+        r.deliver({k.get()},families(r.schema,{{78,"Khac"},{77,"ThienHa"}}));
+        for(int i=0;i<3;++i)r.tick(*k);
+        check(r.logged("family=JOINED id=77")&&r.count(50092)==1,"biết mình là tộc trưởng ngay, không phải đăng nhập lại");
     }
     {   // Người khác vừa lập trước: server trả -1 kèm dấu nháy, bot xin lại danh sách rồi gửi đơn.
         Rig r(ready);auto k=so::make_clan(data);k->set_behavior_config(cfg(found));
